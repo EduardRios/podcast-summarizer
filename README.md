@@ -2,7 +2,7 @@
 
 Turns a long podcast into a written explanation of its main topics, using AI models that run on your own computer.
 
-![The app showing the topics and explanation for a sample episode](docs/result.png)
+![The app processing an episode, then showing its topics and explanation](docs/result.png)
 
 *The screenshot uses sample data.*
 
