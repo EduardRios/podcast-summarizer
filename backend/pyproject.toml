@@ -1,0 +1,14 @@
+[project]
+name = "podcast-summarizer"
+version = "0.1.0"
+description = "Transcribes podcasts and explains their main topics with local AI models"
+requires-python = ">=3.11"
+dependencies = [
+    "ctransformers",
+    "fastapi>=0.115.12",
+    "faster-whisper",
+    "python-dotenv>=1.1.0",
+    "sentence-transformers",
+    "uvicorn>=0.34.3",
+    "yt-dlp",
+]
