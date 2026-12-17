@@ -2,39 +2,66 @@
 
 Turns a long podcast into a written explanation of its main topics, using AI models that run on your own computer.
 
-**Status: in progress.** The processing pipeline is written. The web page is still a prototype and plays a sample audio file instead of showing real results.
+![The app showing the topics and explanation for a sample episode](docs/result.png)
+
+*The screenshot uses sample data.*
+
+**Status: in progress.** The web page, API and processing steps are connected. Next, I'm checking the quality of the explanations on full episodes.
 
 ## How it works
 
 1. **Download** the audio with `yt-dlp`.
-2. **Transcribe** it with Whisper (`faster-whisper`).
+2. **Transcribe** it with Whisper.
 3. **Clean** the transcript by removing sponsor messages, links and filler words.
-4. **Find the main topics** with a local Mistral 7B model.
+4. **Find the main topics** with a local Mistral 7B model. Long episodes are shortened to evenly spaced excerpts, so they fit in the model's memory.
 5. **Explain each topic**, using the most relevant parts of the transcript, found by semantic search.
 
-Each step saves its progress, so the explanation can be run again without repeating the download and transcription.
+The page shows each step as it happens. If one fails, it says which. An explanation can be written again without repeating the download and transcription.
 
 ## Built with
 
-Python, FastAPI, faster-whisper, Mistral 7B, Sentence Transformers, React and Vite.
+- **Backend:** Python, FastAPI, faster-whisper, Mistral 7B, Sentence Transformers
+- **Frontend:** React, Vite
+- **Tests:** pytest
 
-## Run the backend
+## Run it
 
-You need Python 3.11, [uv](https://docs.astral.sh/uv/), FFmpeg and an NVIDIA graphics card with CUDA.
+You need [uv](https://docs.astral.sh/uv/), Node.js and FFmpeg.
 
-1. Download `mistral-7b-instruct-v0.2.Q4_K_M.gguf` and put it in `backend/storage/models/`.
-2. Start the server:
+1. Download `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (about 4 GB) and put it in `backend/storage/models/`.
+2. Start the backend:
 
    ```bash
    cd backend
    uv run server.py
    ```
 
-3. Open `http://localhost:8000/docs` to try the API.
+3. In a second terminal, start the web page:
 
-## Next steps
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-- Connect the web page to the API
-- Show the topics and explanations on the page
-- Report errors when a step fails
-- Add tests for the transcript cleaning
+4. Open `http://localhost:5173`.
+
+### Settings
+
+Set these in `backend/.env` if you need them.
+
+| Name | Use | Default |
+|---|---|---|
+| `WHISPER_MODEL` | Transcription model size | `small` |
+| `WHISPER_DEVICE` | `cpu`, `cuda` or `auto` | `auto` |
+| `GPU_LAYERS` | Language model layers to run on the graphics card | `0` |
+| `YTDLP_COOKIES` | Path to a cookies file, for videos that need one | none |
+
+## Tests
+
+```bash
+cd backend
+uv run pytest
+```
+
+The tests cover transcript cleaning, the API and what happens when a step fails. The download and AI steps are replaced with quick stand-ins, so the tests run in seconds.

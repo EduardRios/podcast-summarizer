@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from ..config import UPLOADS_DIR
@@ -8,11 +9,10 @@ from ..config import UPLOADS_DIR
 COOKIES_FILE = os.getenv("YTDLP_COOKIES")
 
 def download_audio(task_id: str, url: str) -> Path:
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     output_path = UPLOADS_DIR / f"{task_id}.mp3"
 
     cmd = [
-        "yt-dlp",
+        sys.executable, "-m", "yt_dlp",
         "--no-playlist",
         "--extract-audio",
         "--audio-format", "mp3",
@@ -26,7 +26,6 @@ def download_audio(task_id: str, url: str) -> Path:
     try:
         subprocess.run(cmd, check=True)
     except subprocess.CalledProcessError as e:
-        print(f"Failed to download audio: {e}")
         raise RuntimeError("Failed to download audio") from e
 
     return output_path

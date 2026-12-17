@@ -1,129 +1,84 @@
-# backend/src/process.py
+import logging
 import uuid
-from fastapi import APIRouter, BackgroundTasks, HTTPException
-from .models import ProcessRequest, ProcessResponse, StatusResponse, ExplainResponse
-from .utils import task_store
 from pathlib import Path
 
-from .services.download import download_audio
-from .services.transcribe import transcribe_audio
-from .services.clean import clean_transcript_file
-from .services.extract_topics import extract_topics
-from .services.explain import explain_summary
-from .utils import save_task_meta, load_task_meta
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
+from .models import ProcessRequest, ProcessResponse, StatusResponse
+from .services.clean import clean_transcript_file
+from .services.download import download_audio
+from .services.explain import explain_summary
+from .services.extract_topics import extract_topics
+from .services.transcribe import transcribe_audio
+from .utils import load_task, update_task
+
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
-@router.post("/process", response_model=ProcessResponse)
-async def start_process(req: ProcessRequest, background_tasks: BackgroundTasks):
-    task_id = uuid.uuid4().hex
-    task_store[task_id] = {"status": "pending"}
 
-    background_tasks.add_task(run_pipeline, task_id, req.url)
+@router.post("/process", response_model=ProcessResponse)
+def start_process(req: ProcessRequest, background_tasks: BackgroundTasks):
+    task_id = uuid.uuid4().hex
+    update_task(task_id, status="pending")
+    background_tasks.add_task(run_pipeline, task_id, str(req.url))
     return {"task_id": task_id}
+
 
 @router.get("/status/{task_id}", response_model=StatusResponse)
-async def get_status(task_id: str):
-    info = task_store.get(task_id)
-    if not info:
-        #metada
-        meta = load_task_meta(task_id)
-        if not meta:
-            raise HTTPException(404, "Task not found")
+def get_status(task_id: uuid.UUID):
+    return {"task_id": task_id.hex, **find_task(task_id.hex)}
 
-        task_store[task_id] = meta
-        info = meta
 
-    return StatusResponse(
-        task_id=task_id,
-        status=info.get("status"),
-        summary_audio_url=info.get("audio_url"),
-        topics=info.get("topics")
-    )
+@router.post("/explain/{task_id}", response_model=ProcessResponse)
+def explain_again(task_id: uuid.UUID, background_tasks: BackgroundTasks):
+    """Writes a new explanation without repeating the download and transcription."""
+    task = find_task(task_id.hex)
+    if "clean_path" not in task:
+        raise HTTPException(409, "This task has no transcript yet")
+    update_task(task_id.hex, status="pending", error=None)
+    background_tasks.add_task(run_explanation, task_id.hex, Path(task["clean_path"]))
+    return {"task_id": task_id.hex}
 
-#Explain only task
-@router.post("/explain/{task_id}", response_model=ExplainResponse)
-async def explain_only(task_id: str, background_tasks: BackgroundTasks):
-    info = task_store.get(task_id)
-    if not info:
+
+def find_task(task_id: str) -> dict:
+    task = load_task(task_id)
+    if task is None:
         raise HTTPException(404, "Task not found")
+    return task
 
-    task_store[task_id]["status"] = "pending_explain"
-    background_tasks.add_task(run_explain_only, task_id)
-    return {"task_id": task_id}
 
-def run_explain_only(task_id: str):
-    info = task_store[task_id]
+def run_pipeline(task_id: str, url: str):
+    try:
+        update_task(task_id, status="downloading")
+        audio_path = download_audio(task_id, url)
 
-    # str to path.
-    cp = info.get("clean_summary_path")
-    if isinstance(cp, str):
-        clean_path = Path(cp)
-    else:
-        clean_path = cp
+        update_task(task_id, status="transcribing")
+        transcript_path = transcribe_audio(task_id, audio_path)
 
-    # Get necessary paths
-    if not clean_path or not clean_path.exists():
-        rp = info.get("raw_summary_path")
-        raw_path = Path(rp) if isinstance(rp, str) else rp
-        clean_path = clean_transcript_file(task_id, raw_path)
-        task_store[task_id]["clean_summary_path"] = str(clean_path)
-        save_task_meta(task_id, task_store[task_id])
+        update_task(task_id, status="cleaning")
+        clean_path = clean_transcript_file(task_id, transcript_path)
+        update_task(task_id, clean_path=str(clean_path))
+    except Exception:
+        fail(task_id)
+        return
+    run_explanation(task_id, clean_path)
 
-    # get topics
-    topics = info.get("topics", [])
-    if not topics:
-        text = clean_path.read_text(encoding="utf-8")
-        topics = extract_topics(text)
-        task_store[task_id]["topics"] = topics
-        save_task_meta(task_id, task_store[task_id])
 
-    # Explain
-    task_store[task_id]["status"] = "explaining"
-    explain_path = explain_summary(task_id, clean_path, topics)
+def run_explanation(task_id: str, clean_path: Path):
+    try:
+        update_task(task_id, status="finding topics")
+        topics = extract_topics(clean_path.read_text(encoding="utf-8"))
+        if not topics:
+            raise ValueError("The model returned no topics")
 
-    # Save
-    task_store[task_id]["explanation_url"] = f"/media/explanations/{task_id}.txt"
-    task_store[task_id]["status"] = "done_explain"
-    save_task_meta(task_id, task_store[task_id])
+        update_task(task_id, status="explaining", topics=topics)
+        explanation_path = explain_summary(task_id, clean_path, topics)
+        update_task(task_id, status="done", explanation=explanation_path.read_text(encoding="utf-8"))
+    except Exception:
+        fail(task_id)
 
-#Replace run_pipeline_stub here with:
-#Downloading audio DONE
-#Whisper transcription DONE
-#Summarizer LLM
-#text -> Audio
-#etc
-def run_pipeline(task_id: str, url):
-    # Stage 1: Download
-    task_store[task_id]["status"] = "downloading"
-    audio_path = download_audio(task_id, str(url))
-    save_task_meta(task_id, task_store[task_id])
 
-    # Stage 2: Transcribe
-    task_store[task_id]["status"] = "transcribing"
-    transcript_path = transcribe_audio(task_id, audio_path)
-    save_task_meta(task_id, task_store[task_id])
-
-    #Stage 3: Cleaning
-    task_store[task_id]["status"] = "cleaning"
-    clean_path = clean_transcript_file(task_id, transcript_path)
-    task_store[task_id]["clean_summary_path"] = str(clean_path)
-    save_task_meta(task_id, task_store[task_id])
-
-    #Stage 4: Topic extraction
-    task_store[task_id]["status"] = "extracting topics"
-    clean_text = clean_path.read_text(encoding="utf-8")
-    topics = extract_topics(clean_text)
-    task_store[task_id]["topics"] = topics
-    save_task_meta(task_id, task_store[task_id])
-
-    #Stage 5: Explanation
-    task_store[task_id]["status"] = "explaining summary"
-    expl_path = explain_summary(task_id, clean_path, topics)
-    save_task_meta(task_id, task_store[task_id])
-
-    # Stage: Done
-    task_store[task_id]["status"] = "done"
-    task_store[task_id]["audio_url"] = f"/media/audio/{task_id}.mp3"
-    task_store[task_id]["explanation_url"] = f"/media/explanations/{task_id}.txt"
-    save_task_meta(task_id, task_store[task_id])
+def fail(task_id: str):
+    step = load_task(task_id)["status"]
+    logger.exception("Task %s failed while %s", task_id, step)
+    update_task(task_id, status="failed", error=f"Something went wrong while {step}.")

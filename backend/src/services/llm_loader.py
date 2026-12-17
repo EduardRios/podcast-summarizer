@@ -1,38 +1,22 @@
-# backend/src/services/llm_loader.py
-from pathlib import Path
-from ctransformers import AutoModelForCausalLM
-from ..config import MODELS_DIR
+from functools import lru_cache
 
-# =====================================================================================
-# SHARED LLM LOADER
-# =====================================================================================
+from ..config import GPU_LAYERS, MODELS_DIR
 
-# 1) Define the path for the main local model.
-MODEL_FILENAME = "mistral-7b-instruct-v0.2.Q4_K_M.gguf"
-MODEL_PATH = MODELS_DIR / MODEL_FILENAME
+MODEL_PATH = MODELS_DIR / "mistral-7b-instruct-v0.2.Q4_K_M.gguf"
 
-# 2) Global variable to hold the loaded model
-llm = None
 
-def load_llm_model():
-    """Loads the CTransformers model into memory and returns it."""
-    global llm
-    if llm is None:
-        if not MODEL_PATH.exists():
-            raise FileNotFoundError(
-                f"Model not found at {MODEL_PATH}. "
-                f"Please download the model '{MODEL_FILENAME}' and place it in the '{MODELS_DIR}' directory."
-            )
+@lru_cache(maxsize=1)
+def load_llm():
+    """Loads the model the first time it is needed, then reuses it."""
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(f"Download the model and save it as {MODEL_PATH}")
 
-        # To leverage your GPU, you can set the 'gpu_layers' parameter.
-        # A value of > 0 will offload layers to the GPU. Adjust based on your VRAM.
-        llm = AutoModelForCausalLM.from_pretrained(
-            MODEL_PATH.as_posix(),
-            model_type="mistral",
-            context_length=4000,
-            gpu_layers=25,  # Your current setting
-        )
-    return llm
+    from ctransformers import AutoModelForCausalLM
 
-# Load the model on startup so it's ready for use by other modules.
-load_llm_model()
+    return AutoModelForCausalLM.from_pretrained(
+        str(MODEL_PATH), model_type="mistral", context_length=4096, gpu_layers=GPU_LAYERS
+    )
+
+
+def generate(prompt: str, **options) -> str:
+    return load_llm()(f"[INST] {prompt.strip()} [/INST]", **options).strip()

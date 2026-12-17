@@ -1,11 +1,5 @@
-# backend/src/services/extract_topics.py
-import json
-from .llm_loader import llm
-from ..utils import clean_json_response
-
-# =====================================================================================
-# DYNAMIC TOPIC GENERATION
-# =====================================================================================
+from ..utils import clean_json_response, sample_text
+from .llm_loader import generate
 
 TOPIC_GENERATION_PROMPT = """
 **Your Task:** You are an expert analyst. Your task is to identify the 3-5 most important, high-level topics from the provided podcast transcript.
@@ -24,10 +18,10 @@ TOPIC_GENERATION_PROMPT = """
 
 def extract_topics(transcript: str, max_topics: int = 5) -> list[str]:
     """Generates a list of relevant topics from a transcript using the local LLM."""
-    prompt = TOPIC_GENERATION_PROMPT.format(transcript=transcript)
+    prompt = TOPIC_GENERATION_PROMPT.format(transcript=sample_text(transcript))
 
     # A lower temperature is used for more deterministic and structured output.
-    response = llm(prompt, temperature=0.1, max_new_tokens=100)
+    response = generate(prompt, temperature=0.1, max_new_tokens=100)
 
     topics = clean_json_response(response)
     return topics[:max_topics]

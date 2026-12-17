@@ -12,3 +12,12 @@ dependencies = [
     "uvicorn>=0.34.3",
     "yt-dlp",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

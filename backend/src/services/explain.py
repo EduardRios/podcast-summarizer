@@ -1,19 +1,20 @@
-# backend/src/services/explain.py
 import re
+from functools import lru_cache
 from pathlib import Path
-from sentence_transformers import SentenceTransformer, util
-from .llm_loader import llm  # <-- Import the shared LLM instance
+
 from ..config import EXPLANATIONS_DIR
-from ..utils import clean_json_response
+from ..utils import clean_json_response, sample_text
+from .llm_loader import generate
 
-# =====================================================================================
-# STRATEGY: USE A LOCAL LLM WITH SEMANTIC SNIPPET EXTRACTION
-# =====================================================================================
 
-# 1) Load the Sentence Transformer model for semantic search.
-embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+@lru_cache(maxsize=1)
+def load_embeddings():
+    """Loads the semantic search model the first time it is needed."""
+    from sentence_transformers import SentenceTransformer
 
-# 2) High-Quality, Instructive Prompts
+    return SentenceTransformer("all-MiniLM-L6-v2")
+
+
 REVIEW_PROMPT = """
 **Your Task:** You are an expert editor. Your goal is to review and refine the following explanation for clarity, depth, and accuracy.
 
@@ -68,10 +69,11 @@ EXPLANATION_PROMPT = """
 **Your Comprehensive Explanation:**
 """
 
-# 3) Functions for explanation generation
-
 def extract_semantic_snippet(transcript: str, topic: str, top_k: int = 10) -> str:
     """Finds sentences semantically related to a topic using embeddings."""
+    from sentence_transformers import util
+
+    embedding_model = load_embeddings()
     topic_embedding = embedding_model.encode(topic, convert_to_tensor=True)
     sents = re.split(r'(?<=[.!?]) +', transcript)
     sent_embeddings = embedding_model.encode(sents, convert_to_tensor=True)
@@ -80,30 +82,29 @@ def extract_semantic_snippet(transcript: str, topic: str, top_k: int = 10) -> st
     top_results = cosine_scores.topk(k=min(top_k, len(sents)))
 
     relevant_sents = [sents[i] for i in top_results.indices]
-    return " ".join(relevant_sents)
+    return sample_text(" ".join(relevant_sents), max_chars=4000, parts=2)
 
 def extract_key_points(snippet: str) -> list[str]:
     """Extracts key points from a snippet using the local LLM."""
     prompt = KEY_POINTS_PROMPT.format(snippet=snippet)
-    response = llm(prompt, temperature=0.1, max_new_tokens=200)
+    response = generate(prompt, temperature=0.1, max_new_tokens=200)
     points = clean_json_response(response)
     return points
 
 def explain_topic_with_local_llm(snippet: str, topic: str, key_points: list[str]) -> str:
-    """Generates a detailed explanation using the local CTransformers model."""
+    """Generates a detailed explanation using the local LLM."""
     prompt = EXPLANATION_PROMPT.format(topic=topic, snippet=snippet, key_points="\n".join(f"- {point}" for point in key_points))
-    response = llm(prompt, temperature=0.7, top_p=0.9, max_new_tokens=700)
+    response = generate(prompt, temperature=0.7, top_p=0.9, max_new_tokens=700)
     return response.strip()
 
 def review_explanation(explanation: str) -> str:
     """Reviews and refines an explanation using the local LLM."""
     prompt = REVIEW_PROMPT.format(explanation=explanation)
-    response = llm(prompt, temperature=0.5, top_p=0.9, max_new_tokens=1000)
+    response = generate(prompt, temperature=0.5, top_p=0.9, max_new_tokens=1000)
     return response.strip()
 
 def explain_summary(task_id: str, clean_path: Path, topics: list[str]) -> Path:
     """Generates the full explanation by calling the local LLM for each topic."""
-    EXPLANATIONS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = EXPLANATIONS_DIR / f"{task_id}.txt"
     transcript = clean_path.read_text(encoding="utf-8")
     full_explanation = []
@@ -112,7 +113,6 @@ def explain_summary(task_id: str, clean_path: Path, topics: list[str]) -> Path:
         key_points = extract_key_points(snippet)
         initial_explanation = explain_topic_with_local_llm(snippet, topic, key_points)
         refined_explanation = review_explanation(initial_explanation)
-        full_explanation.append(f"====== Topic: {topic.upper()} ======\n\n{refined_explanation}")
+        full_explanation.append(f"{topic}\n\n{refined_explanation}")
     out_path.write_text("\n\n\n".join(full_explanation), encoding="utf-8")
     return out_path
-

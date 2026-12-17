@@ -1,42 +1,42 @@
-from typing import TypedDict
 import json
-from .config import TASKS_DIR
 import re
 
+from .config import TASKS_DIR
 
-class TaskInfo(TypedDict, total=False):
-    status: str        # actual status
-    audio_url: str     # audio URL when finished
 
-# Dictionary in memory: task_id -> TaskInfo
-task_store: dict[str, TaskInfo] = {}
-
-def save_task_meta(task_id: str, info: dict):
-    path = TASKS_DIR / f"{task_id}.json"
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(info, f, default=str, ensure_ascii=False, indent=2)
-
-def load_task_meta(task_id: str) -> dict | None:
+def load_task(task_id: str) -> dict | None:
     path = TASKS_DIR / f"{task_id}.json"
     if not path.exists():
         return None
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(path.read_text(encoding="utf-8"))
 
-def clean_json_response(response: str) -> list:
-    """Cleans a JSON response from an LLM that may be wrapped in markdown."""
-    # Remove markdown code blocks
-    response = re.sub(r'^```json', '', response, flags=re.MULTILINE)
-    response = re.sub(r'^```', '', response, flags=re.MULTILINE)
-    response = response.strip()
 
+def update_task(task_id: str, **changes) -> None:
+    """Saves the changes to disk, so tasks survive a server restart."""
+    task = {**(load_task(task_id) or {}), **changes}
+    path = TASKS_DIR / f"{task_id}.json"
+    # Replace the file in one step, so a reader never sees half of it.
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def clean_json_response(response: str) -> list[str]:
+    """Reads a JSON list from a model's answer, which may be wrapped in Markdown."""
+    response = re.sub(r"^```(json)?", "", response.strip(), flags=re.MULTILINE).strip()
     try:
         data = json.loads(response)
-        if isinstance(data, list):
-            return [str(item).strip() for item in data if item]
-        else:
-            # It's valid JSON, but not what we want.
-            return []
     except json.JSONDecodeError:
-        # The JSON is still malformed.
         return []
+    if not isinstance(data, list):
+        return []
+    return [str(item).strip() for item in data if item]
+
+
+def sample_text(text: str, max_chars: int = 9000, parts: int = 6) -> str:
+    """Shortens a long text to evenly spaced excerpts that fit in the model's memory."""
+    if len(text) <= max_chars:
+        return text
+    size = max_chars // parts
+    gap = (len(text) - size) / (parts - 1)
+    return "\n[...]\n".join(text[int(i * gap) : int(i * gap) + size] for i in range(parts))

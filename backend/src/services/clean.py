@@ -8,12 +8,11 @@ BLACKLIST = [
     "sign up", "free introduction", "leave a like", "support our sponsors"
 ]
 
-FILLERS = re.compile(r"^(um+|uh+|you know\.?)$", re.IGNORECASE)
+FILLERS = re.compile(r"^(um+|uh+|you know)[.,!?]*$", re.IGNORECASE)
 
 SENTENCE_SPLIT = re.compile(r'(?<=[\.\?\!]) +')
 
 def clean_transcript_file(task_id: str, raw_path: Path) -> Path:
-    CLEANED_DIR.mkdir(parents=True, exist_ok=True)
     clean_path = CLEANED_DIR / f"{task_id}.txt"
     text = raw_path.read_text(encoding="utf-8")
 
